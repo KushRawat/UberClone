@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Uber Clone (MVP)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root { --bg:#0b0f14; --card:#121822; --muted:#8aa0b5; --accent:#4cc9f0; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --text:#e6eef6;}
+    body { margin:0; background:var(--bg); color:var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    .wrap { max-width: 980px; margin: 24px auto; padding: 16px; }
+    .card { background: var(--card); border:1px solid #1e2735; border-radius: 16px; padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.25); }
+    h1 { margin:0 0 12px; font-size: 24px; letter-spacing:.3px;}
+    .muted { color: var(--muted); }
+    .row { display:flex; gap:16px; flex-wrap: wrap; }
+    .col { flex:1 1 320px; }
+    input, select, button, .tag { border-radius: 12px; border:1px solid #2a364a; background:#0e141c; color:var(--text); padding:12px 14px; font-size:14px; }
+    input:focus, select:focus, button:focus { outline: 2px solid var(--accent); }
+    button { cursor:pointer; }
+    .btn { background: #1a2230; }
+    .btn.primary { background: var(--accent); color:#06141d; font-weight:600; border: none; }
+    .btn.success { background: var(--ok); color: #06141d; border:none; }
+    .btn.warn { background: var(--warn); color:#06141d; border:none; }
+    .btn.error { background: var(--err); color:#06141d; border:none; }
+    .list { display: grid; gap: 10px; }
+    .pill { display:inline-block; padding:4px 10px; border-radius: 999px; font-size: 12px; }
+    .pill.ok { background: #10341e; color: #7ef2a5; border: 1px solid #1f6f3b; }
+    .pill.searching { background: #17253b; color: #a8d3ff; border: 1px solid #2a4f82; }
+    .pill.closed { background: #3b1717; color: #ffaaaa; border: 1px solid #823333; }
+    .sep { height:1px; background:#202a3b; margin:12px 0; }
+    .small { font-size: 12px; }
+    .req { border:1px solid #263247; border-radius:14px; padding: 12px; background:#0d141c; }
+    .stack { display:flex; flex-direction: column; gap:10px; }
+    .space { height: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Uber Clone — <span class="muted">MVP (Node + React + Socket.IO)</span></h1>
+      <div id="root"></div>
+    </div>
+  </div>
+
+  <!-- Socket.IO client served from the same Node server -->
+  <script src="/socket.io/socket.io.js"></script>
+  <!-- React via CDN + Babel for JSX in-browser -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useEffect, useMemo, useState } = React;
+
+    const socket = io();
+
+    function Login({ onLogin }) {
+      const [role, setRole] = useState("rider");
+      const [name, setName] = useState("");
+
+      function submit(e) {
+        e.preventDefault();
+        const nm = name.trim() || (role === "rider" ? "Rider" : "Driver");
+        socket.emit("auth:login", { role, name: nm });
+        onLogin({ role, name: nm });
+      }
+
+      return (
+        <form className="stack" onSubmit={submit}>
+          <div className="row">
+            <div className="col">
+              <label className="small muted">Role</label><br/>
+              <select value={role} onChange={(e)=>setRole(e.target.value)}>
+                <option value="rider">Rider</option>
+                <option value="driver">Driver</option>
+              </select>
+            </div>
+            <div className="col">
+              <label className="small muted">Display Name</label><br/>
+              <input placeholder="e.g., Alex" value={name} onChange={(e)=>setName(e.target.value)} />
+            </div>
+          </div>
+          <button className="btn primary" type="submit">Continue</button>
+        </form>
+      );
+    }
+
+    function RiderView({ me }) {
+      const [pickup, setPickup] = useState("");
+      const [drop, setDrop] = useState("");
+      const [requests, setRequests] = useState({}); // id -> { status, msg, driver? }
+
+      useEffect(() => {
+        function onUpdate({ requestId, status, msg, driver }) {
+          setRequests(prev => ({
+            ...prev,
+            [requestId]: { ...(prev[requestId]||{}), status, msg, driver }
+          }));
+        }
+        function onNote({ requestId, msg }) {
+          setRequests(prev => ({
+            ...prev,
+            [requestId]: { ...(prev[requestId]||{}), msg: ((prev[requestId] && prev[requestId].msg) ? prev[requestId].msg + " " : "") + msg }
+          }));
+        }
+        socket.on("ride:update", onUpdate);
+        socket.on("ride:note", onNote);
+        return () => {
+          socket.off("ride:update", onUpdate);
+          socket.off("ride:note", onNote);
+        };
+      }, []);
+
+      function createRide(e) {
+        e.preventDefault();
+        if (!pickup.trim() || !drop.trim()) return;
+        socket.emit("ride:new", { pickup: pickup.trim(), drop: drop.trim() });
+        setPickup(""); setDrop("");
+      }
+
+      function completeRide(requestId) {
+        socket.emit("ride:complete", { requestId });
+      }
+
+      const requestList = useMemo(() => {
+        return Object.entries(requests).map(([id, r]) => ({ id, ...r }));
+      }, [requests]);
+
+      return (
+        <div className="stack">
+          <div className="row">
+            <div className="col">
+              <label className="small muted">Pickup</label><br/>
+              <input value={pickup} onChange={(e)=>setPickup(e.target.value)} placeholder="e.g., 5th Ave, NYC"/>
+            </div>
+            <div className="col">
+              <label className="small muted">Drop</label><br/>
+              <input value={drop} onChange={(e)=>setDrop(e.target.value)} placeholder="e.g., JFK Airport"/>
+            </div>
+          </div>
+          <button className="btn primary" onClick={createRide}>Request Ride</button>
+
+          <div className="sep"></div>
+          <h3 style={{margin:"0 0 6px"}}>My Requests</h3>
+          <div className="list">
+            {requestList.length === 0 && <div className="muted small">No requests yet.</div>}
+            {requestList.map(r => (
+              <div key={r.id} className="req">
+                <div className="row" style={{alignItems:"center"}}>
+                  <div className="col">
+                    <div className="small muted">Request ID</div>
+                    <div style={{fontFamily:"monospace"}}>{r.id.slice(0,8)}…</div>
+                  </div>
+                  <div className="col">
+                    <div className="small muted">Status</div>
+                    <span className={`pill ${r.status || 'searching'}`}>{r.status || "searching"}</span>
+                  </div>
+                  <div className="col">
+                    <div className="small muted">Driver</div>
+                    <div>{(r.driver && r.driver.name) ? r.driver.name : <span className="muted">—</span>}</div>
+                  </div>
+                </div>
+                {r.msg && <div className="space"></div>}
+                {r.msg && <div className="small">{r.msg}</div>}
+              {r.status === "accepted" && (
+                <div>
+                  <div className="space"></div>
+                  <button className="btn success" onClick={()=>completeRide(r.id)}>Mark Complete</button>
+                </div>
+              )}
+
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function DriverView({ me }) {
+      const [requests, setRequests] = useState([]); // [{requestId, pickup, drop, riderName}]
+      const [banner, setBanner] = useState("");
+
+      useEffect(() => {
+        const onSingle = (req) => setRequests(prev => {
+          // avoid duplicates
+          if (prev.some(r => r.requestId === req.requestId)) return prev;
+          return [req, ...prev];
+        });
+        const onBatch = (list) => setRequests(prev => {
+          const ids = new Set(prev.map(r=>r.requestId));
+          const add = list.filter(r => !ids.has(r.requestId));
+          return [...add, ...prev];
+        });
+        const onClosed = ({ requestId, msg }) => {
+          setRequests(prev => prev.filter(r => r.requestId !== requestId));
+          setBanner(msg || "Request closed");
+          setTimeout(()=>setBanner(""), 2000);
+        };
+        const onAccepted = ({ requestId, pickup, drop, riderName }) => {
+          setBanner(`Assigned: ${riderName} (${pickup} → ${drop})`);
+          setRequests(prev => prev.filter(r => r.requestId !== requestId));
+          setTimeout(()=>setBanner(""), 3500);
+        };
+
+        socket.on("ride:request", onSingle);
+        socket.on("ride:batch", onBatch);
+        socket.on("ride:closed", onClosed);
+        socket.on("ride:accepted", onAccepted);
+
+        return () => {
+          socket.off("ride:request", onSingle);
+          socket.off("ride:batch", onBatch);
+          socket.off("ride:closed", onClosed);
+          socket.off("ride:accepted", onAccepted);
+        };
+      }, []);
+
+      function respond(requestId, action) {
+        socket.emit("ride:respond", { requestId, action });
+        if (action === "decline") {
+          // Optimistically remove for cleanliness; server also sends closures on accept
+          setRequests(prev => prev.filter(r => r.requestId !== requestId));
+        }
+      }
+
+      return (
+        <div className="stack">
+          {banner && <div className="tag" style={{ background: '#0d2a1a' }}>{banner}</div>}
+          <h3 style={{margin:"0 0 6px"}}>Incoming Requests</h3>
+          <div className="list">
+            {requests.length === 0 && <div className="muted small">No open requests right now.</div>}
+            {requests.map(r => (
+              <div key={r.requestId} className="req">
+                <div className="row">
+                  <div className="col">
+                    <div className="small muted">Rider</div>
+                    <div>{r.riderName}</div>
+                  </div>
+                  <div className="col">
+                    <div className="small muted">From</div>
+                    <div>{r.pickup}</div>
+                  </div>
+                  <div className="col">
+                    <div className="small muted">To</div>
+                    <div>{r.drop}</div>
+                  </div>
+                </div>
+                <div className="space"></div>
+                <div className="row">
+                  <button className="btn success" onClick={()=>respond(r.requestId, "accept")}>Accept</button>
+                  <button className="btn error" onClick={()=>respond(r.requestId, "decline")}>Decline</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function App() {
+      const [me, setMe] = useState(null);
+return (
+  <div>
+    {!me && <Login onLogin={setMe} />}
+    {me && (
+      <div>
+        <div className="row">
+          <div className="col">
+            <div className="muted small">Logged in as</div>
+            <div><strong>{me.name}</strong> · {me.role}</div>
+          </div>
+          <div className="col" style={{textAlign:"right"}}>
+            <button className="btn" onClick={()=>location.reload()}>Switch Role</button>
+          </div>
+        </div>
+        <div className="sep"></div>
+        {me.role === "rider" ? <RiderView me={me}/> : <DriverView me={me}/>}
+      </div>
+    )}
+  </div>
+);
+
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>
